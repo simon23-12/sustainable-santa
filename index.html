@@ -39,6 +39,10 @@ button{font-family:inherit;touch-action:manipulation;cursor:pointer}
 #tools::-webkit-scrollbar{display:none}
 .tool{flex:0 0 auto;width:66px;height:82px;border-radius:16px;border:3px solid rgba(255,255,255,.2);background:var(--panel);color:#fff;display:flex;flex-direction:column;
   align-items:center;justify-content:center;gap:1px;padding:2px;position:relative}
+.tool{touch-action:pan-x}
+#tools.fits,#tools.fits .tool{touch-action:none}
+@media(min-width:1000px) and (max-width:1179px){.tool{width:56px}.tool .n{font-size:11px}}
+body.dragging .float{opacity:.2!important;pointer-events:none}
 .tool .e{font-size:30px;line-height:1.1}
 .tool .n{font-size:12px;font-weight:600;line-height:1.1;text-align:center}
 .tool .c{font-size:12px;color:var(--gold);font-weight:600}
@@ -142,7 +146,7 @@ a{color:var(--gold)}
     No pressure. Ho ho ho.
   </div>
   <div class="how">
-    <div>🏗️ <b>Build</b><br>Pick a building below, tap the map to place it</div>
+    <div>🏗️ <b>Build</b><br>Drag a building onto the map – or tap it, then tap the map</div>
     <div>🍭 <b>Connect</b><br>Drag candy-cane belts from one building to the next</div>
     <div>⚡ <b>Power</b><br>Coal is cheap but dirty. Wind &amp; reindeer are clean</div>
     <div>🧊 <b>Protect the ice</b><br>Every kg of CO₂ melts the North Pole a bit</div>
@@ -423,6 +427,7 @@ function layout(){
   const avail=botT-topB-10;
   TW=Math.min((W-24)/N,avail/(N/2+1.1));TH=TW/2;
   OX=W/2;OY=topB+TW*1.1+Math.max(0,(avail-(N*TH+TW*1.1))/2);
+  const tb=$("tools");tb.classList.toggle("fits",tb.scrollWidth<=tb.clientWidth+1);
   // floating cards
   $("mission").style.top=(topB+6)+"px";
   $("news").style.top=(topB+6)+"px";
@@ -478,7 +483,7 @@ function draw(){
     if(c.t==="ice"){ctx.strokeStyle="rgba(255,255,255,.5)";ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(cx-TW*.2,cy);ctx.lineTo(cx+TW*.1,cy-TH*.15);ctx.stroke()}
   }
   // highlight
-  if(hover&&inMap(hover.x,hover.y)&&tool!=="inspect"){
+  if(hover&&!(pd&&pd.on)&&inMap(hover.x,hover.y)&&tool!=="inspect"){
     const ok=canPlace(tool,hover.x,hover.y)===true;ctx.fillStyle=ok?"rgba(122,229,130,.45)":"rgba(255,90,90,.4)";diamond(hover.x,hover.y,1,1);ctx.fill()}
   if(selected){ctx.strokeStyle="#ffd166";ctx.lineWidth=3;const w=selected.w||1;diamond(selected.x,selected.y,w,w);ctx.stroke()}
   // objects in depth order
@@ -486,8 +491,9 @@ function draw(){
     const c=map[y][x],o=c.o;
     if(!o){if(c.t==="forest")drawForest(x,y,false);continue}
     if(o.type==="pad"){if(x===o.x+1&&y===o.y+1)drawPad(o);continue}
-    if(o.type==="belt")drawBelt(o);else drawBuilding(o);
+    if(o.type==="belt")drawBelt(o);else if(pd&&pd.on&&pd.obj===o){ctx.globalAlpha=.3;drawBuilding(o);ctx.globalAlpha=1}else drawBuilding(o);
   }
+  drawGhost();
   // particles & texts
   for(const p of parts){ctx.globalAlpha=Math.max(0,p.life/p.max)*.6;ctx.fillStyle=p.c;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,7);ctx.fill()}ctx.globalAlpha=1;
   // smog overlay
@@ -495,6 +501,19 @@ function draw(){
   for(const t of texts){ctx.globalAlpha=Math.min(1,t.life*1.5);ctx.font="700 "+t.s+"px Fredoka,sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
     ctx.lineWidth=4;ctx.strokeStyle="rgba(10,20,50,.85)";ctx.strokeText(t.t,t.x,t.y);ctx.fillStyle=t.c;ctx.fillText(t.t,t.x,t.y)}ctx.globalAlpha=1;
   drawSnow();
+}
+function drawGhost(){
+  if(!pd||!pd.on)return;
+  const g=ghostAt(),d=B[pd.id];
+  if(!inMap(g.x,g.y)){ctx.globalAlpha=.85;emoji(d?d.em:"🍭",g.sx,g.sy,TW*.7);ctx.globalAlpha=1;return}
+  const ok=canPlace(pd.id,g.x,g.y,pd.obj)===true;
+  ctx.fillStyle=ok?"rgba(80,220,110,.6)":"rgba(255,70,70,.6)";diamond(g.x,g.y,1,1);ctx.fill();
+  ctx.strokeStyle=ok?"#1b9b4b":"#c01525";ctx.lineWidth=3;ctx.stroke();
+  ctx.globalAlpha=ok?.85:.5;
+  if(d)drawBuilding({type:pd.id,x:g.x,y:g.y,st:"ok",fuel:0,inv:{},out:[]});
+  else drawBelt({x:g.x,y:g.y,dir:beltDir,item:null});
+  ctx.globalAlpha=1;
+  if(!ok){const[cx,cy]=iso(g.x+.5,g.y+.5);emoji("🚫",cx,cy-TW*.3,TW*.45)}
 }
 function drawSnow(){ctx.fillStyle="rgba(255,255,255,.8)";for(const f of flakes){ctx.beginPath();ctx.arc(f.x*W+Math.sin(T+f.w)*8,f.y*H,f.r,0,7);ctx.fill()}}
 function drawForest(x,y,farm){
@@ -537,7 +556,7 @@ function drawBuilding(o){
   }else{
     const h=TW*(d.h||1)*.75;box(x+.1,y+.1,.8,.8,h,d.col);
     // roof decorations
-    if(o.type==="workshop"||o.type==="wrapper"||o.type==="papermill"||o.type==="recycler"){ctx.fillStyle="#fff";diamond(x+.1,y+.1,.8,.8,h);ctx.globalAlpha=.55;ctx.fill();ctx.globalAlpha=1}
+    if(o.type==="workshop"||o.type==="wrapper"||o.type==="papermill"||o.type==="recycler"){ctx.fillStyle="#fff";diamond(x+.1,y+.1,.8,.8,h);const ga=ctx.globalAlpha;ctx.globalAlpha=ga*.55;ctx.fill();ctx.globalAlpha=ga}
     if(o.type==="coal"||o.type==="gadget"||o.type==="oil"){const[sx,sy]=iso(x+.7,y+.3);ctx.fillStyle="#555";ctx.fillRect(sx-TW*.05,sy-h-TW*.4,TW*.1,TW*.4)}
     let em=d.em,bob=0;
     if(o.type==="treadmill"){bob=o.fuel>0?Math.abs(Math.sin(T*10))*TW*.08:0;}
@@ -567,19 +586,19 @@ function puff(o,c){const[cx,cy]=iso(o.x+.65,o.y+.3);parts.push({x:cx,y:cy-TW*.9,
 function addText(x,y,t,c="#fff",s=20){texts.push({x,y,t,c,s:Math.round(s*(TW/70)+6),life:1.4})}
 
 /* ================== placement ================== */
-function canPlace(id,x,y){
+function canPlace(id,x,y,moving){
   if(!inMap(x,y))return"Outside the map";
   const c=map[y][x];
   if(id==="demolish")return c.o&&c.o.type!=="pad"?true:"Nothing to remove here";
   if(id==="inspect")return true;
-  if(c.o)return id==="belt"&&c.o.type==="belt"?true:"This tile is already used";
+  if(c.o&&c.o!==moving)return id==="belt"&&c.o.type==="belt"?true:"This tile is already used";
   if(c.t==="ice")return"That's thin ice! 🧊 You can't build on the lake.";
   const d=B[id];
   if(d&&d.on==="forest"&&c.t!=="forest")return"Tree farms must be built on forest 🌲 tiles.";
   if(d&&d.on==="oil"&&c.t!=="oil")return"Oil pumps must be built on the black oil spots.";
   if(id!=="treefarm"&&c.t==="forest")return"Don't cut down the forest! 🌲 Only tree farms go here.";
   if(id!=="oil"&&c.t==="oil")return"Only oil pumps can be built on oil spots.";
-  if(G.coins<costOf(id))return"Not enough Elf Coins 💰";
+  if(!moving&&G.coins<costOf(id))return"Not enough Elf Coins 💰";
   return true;
 }
 function place(id,x,y,dir){
@@ -596,14 +615,64 @@ function demolish(x,y){
   remove(o);sfx("boom");refreshTools();showInfo();
 }
 
+/* ================== drag & drop ==================
+   pd = the building being pressed or dragged, from the toolbar (obj:null) or on the map.
+   On touch the target floats above the finger, so the student can see it. */
+let pd=null,lastToolDrag=-1e9;
+const LIFT=56;
+function ghostAt(){
+  let sx=pd.x,sy=pd.y;
+  if(pd.obj){ // move relative to where it stood; the lift grows in, so a tiny wobble moves nothing
+    const[cx,cy]=iso(pd.obj.x+.5,pd.obj.y+.5);sx=cx+pd.x-pd.x0;sy=cy+pd.y-pd.y0;
+    if(pd.touch)sy-=Math.min(LIFT,Math.max(0,pd.max-14)*.8);
+  }else if(pd.touch)sy-=LIFT;
+  const t=pickTile(sx,sy);return{x:t.x,y:t.y,sx,sy};
+}
+function pressStart(e,id,obj){pd={pid:e.pointerId,id,obj,x0:e.clientX,y0:e.clientY,x:e.clientX,y:e.clientY,max:0,on:false,touch:e.pointerType==="touch"}}
+function pressMove(e){
+  if(!pd||e.pointerId!==pd.pid)return;
+  pd.x=e.clientX;pd.y=e.clientY;pd.max=Math.max(pd.max,Math.hypot(pd.x-pd.x0,pd.y-pd.y0));
+  // from the toolbar only an upward pull counts; sideways swipes scroll it
+  if(!pd.on&&(pd.obj?pd.max>(pd.touch?14:6):pd.y0-pd.y>10)){
+    pd.on=true;document.body.classList.add("dragging");
+    if(!pd.obj){tool=pd.id;selected=null;refreshTools();showInfo()}
+  }
+}
+function pressCancel(){if(pd&&pd.on&&!pd.obj)lastToolDrag=performance.now();pd=null;hover=null;document.body.classList.remove("dragging")}
+function pressEnd(e){
+  if(!pd||e.pointerId!==pd.pid)return;
+  pressMove(e);const p=pd,g=p.on?ghostAt():null;pressCancel();
+  if(!g||!playing||!inMap(g.x,g.y))return;
+  if(!p.obj){const o=place(p.id,g.x,g.y,beltDir);if(o){selected=o;showInfo()}return}
+  if(!objs.includes(p.obj)||(g.x===p.obj.x&&g.y===p.obj.y))return;
+  const ok=canPlace(p.id,g.x,g.y,p.obj);
+  if(ok!==true){toast(ok);sfx("err");return}
+  map[p.obj.y][p.obj.x].o=null;p.obj.x=g.x;p.obj.y=g.y;map[g.y][g.x].o=p.obj;
+  selected=p.obj;sfx("place");showInfo();
+}
+// buildings are taller than their tile: find the one you actually see under the finger
+function pickObj(sx,sy){
+  let best=null;
+  for(const o of objs){if(!B[o.type])continue;const[cx,cy]=iso(o.x+.5,o.y+.5),h=o.type==="wind"?1.5:(B[o.type].h||.1)*.75+.45;
+    if(Math.abs(sx-cx)<TW*.36&&sy>cy-TW*h&&sy<cy+TH*.4&&(!best||o.x+o.y>best.x+best.y))best=o}
+  const t=pickTile(sx,sy);return best||objAt(t.x,t.y);
+}
+window.addEventListener("pointermove",pressMove);
+window.addEventListener("pointerup",pressEnd);
+window.addEventListener("pointercancel",e=>{if(pd&&e.pointerId===pd.pid)pressCancel()});
+
 /* ================== input ================== */
 let hover=null,drag=null;
 function tileFromEvent(e){return pickTile(e.clientX,e.clientY)}
 cvs.addEventListener("pointerdown",e=>{
   if(!playing)return;e.preventDefault();initAudio();
+  if(!e.isPrimary)return; // ignore a second finger or a resting palm
+  pressCancel();drag=null;
   const t=tileFromEvent(e);hover=t;
-  if(tool==="inspect"){const o=inMap(t.x,t.y)?objAt(t.x,t.y):null;selected=o;showInfo();return}
-  if(tool==="demolish"){drag={id:e.pointerId,last:t};if(inMap(t.x,t.y))demolish(t.x,t.y);return}
+  const seen=pickObj(e.clientX,e.clientY);
+  if(tool!=="belt"&&tool!=="demolish"&&seen&&B[seen.type]){selected=seen;showInfo();pressStart(e,seen.type,seen);return}
+  if(tool==="inspect"){selected=seen;showInfo();return}
+  if(tool==="demolish"){drag={id:e.pointerId,last:t};if(seen)demolish(seen.x,seen.y);return}
   if(tool==="belt"){
     if(!inMap(t.x,t.y))return;
     const ex=objAt(t.x,t.y);
@@ -611,7 +680,7 @@ cvs.addEventListener("pointerdown",e=>{
     if(!ex)place("belt",t.x,t.y,beltDir);else if(ex.type!=="belt"){/* start from a building */}
     return;
   }
-  if(inMap(t.x,t.y)){const o=place(tool,t.x,t.y);if(o){selected=o;showInfo()}}
+  if(inMap(t.x,t.y)){const o=place(tool,t.x,t.y);if(o){selected=o;showInfo();pressStart(e,o.type,o)}}
 });
 window.addEventListener("pointermove",e=>{
   if(!playing)return;
@@ -652,7 +721,8 @@ function buildTools(){
     if(t.sep){const s=document.createElement("div");s.className="sep";s.textContent=t.sep;box.appendChild(s);continue}
     const d=B[t.id],b=document.createElement("button");b.className="tool";b.dataset.id=t.id;
     b.innerHTML=`<div class="e">${t.em||d.em}</div><div class="n">${t.n||d.s}</div>`+(t.cost||d?`<div class="c"></div>`:"");
-    b.onclick=()=>{tool=t.id;selected=null;refreshTools();showInfo();sfx("click")};
+    if(d||t.id==="belt")b.addEventListener("pointerdown",e=>{if(!e.isPrimary||!playing)return;initAudio();pressStart(e,t.id,null)});
+    b.onclick=()=>{if(performance.now()-lastToolDrag<300)return;tool=t.id;selected=null;refreshTools();showInfo();sfx("click")};
     box.appendChild(b);
   }
   refreshTools();
@@ -704,11 +774,11 @@ function showInfo(){
     el.classList.remove("hidden");return;
   }
   selected=null;
-  if(tool==="inspect"){el.innerHTML=`<h3><span class="big">👆</span>Inspect</h3><div class="desc">Tap any building to see what it needs. Pick a building in the toolbar to build.</div>`}
+  if(tool==="inspect"){el.innerHTML=`<h3><span class="big">👆</span>Inspect</h3><div class="desc">Tap a building to see what it needs. <b>Drag</b> it to move it for free. Drag new buildings up from the toolbar.</div>`}
   else if(tool==="belt"){el.innerHTML=`<h3><span class="big">🍭</span>Candy-Cane Belt · 💰1</h3><div class="desc"><b>Drag</b> across the snow to lay belts from one building to the next. Tap a belt to rotate it. Buildings push their products onto belts next to them.</div>`}
   else if(tool==="demolish"){el.innerHTML=`<h3><span class="big">🧨</span>Remove</h3><div class="desc">Tap or drag to remove buildings and belts. You get half the cost back.</div>`}
   else{const d=B[tool];el.innerHTML=`<h3><span class="big">${d.em}</span>${d.n}</h3><div class="desc">${d.desc}</div><div class="row">${tagsFor(d,tool)}</div>
-    <div class="desc" style="opacity:.8">${d.on==="forest"?"📍 Build on forest 🌲":d.on==="oil"?"📍 Build on black oil spots":"📍 Build on snow"} · tap the map</div>`}
+    <div class="desc" style="opacity:.8">${d.on==="forest"?"📍 Build on forest 🌲":d.on==="oil"?"📍 Build on black oil spots":"📍 Build on snow"} · drag it onto the map, or tap the map</div>`}
   el.classList.remove("hidden");
 }
 $("info").addEventListener("pointerdown",e=>{const b=e.target.closest("[data-act]");if(!b||!selected)return;e.preventDefault();
@@ -784,7 +854,7 @@ function rankFor(p,ice){
   return["🥶 Santa needs a new business plan","Too few presents, too much smoke. Grandpa is disappointed. Try again!"];
 }
 function endGame(){
-  G.ended=true;playing=false;speed=0;
+  G.ended=true;playing=false;speed=0;pressCancel();drag=null;
   ["top","tools","mission","info","news","letter","toast"].forEach(i=>$(i).classList.add("hidden"));
   const ice=Math.round(iceLeft()),[rank,line]=rankFor(G.delivered,ice);
   const score=Math.max(0,Math.round(G.delivered*10+ice*5-G.plastic*3));
